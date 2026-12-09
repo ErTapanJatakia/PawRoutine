@@ -14,6 +14,11 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
 
+object BackupFormat {
+    const val FORMAT = "PawRoutineBackup"
+    const val VERSION = 1
+}
+
 data class Pet(val id: Long, val name: String, val species: String, val breed: String, val birth: String, val notes: String)
 data class Care(val id: Long, val petId: Long, val kind: String, val detail: String, val due: String, val repeat: String, val done: Boolean)
 data class Visit(val id: Long, val petId: Long, val clinic: String, val date: String, val reason: String, val notes: String)
@@ -161,7 +166,7 @@ class MainActivity : Activity() {
     }
 
     private fun exportBackup() {
-        val json=JSONObject().put("format","PawRoutineBackup").put("version",1).put("exportedAt",SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ",Locale.US).format(Date())).put("pets",encodePets(pets())).put("care",encodeCare(cares())).put("visits",encodeVisits(visits())).toString(2)
+        val json=JSONObject().put("format",BackupFormat.FORMAT).put("version",BackupFormat.VERSION).put("exportedAt",SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ",Locale.US).format(Date())).put("pets",encodePets(pets())).put("care",encodeCare(cares())).put("visits",encodeVisits(visits())).toString(2)
         val i=Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").putExtra(Intent.EXTRA_TITLE,"PawRoutine-backup.json"); startActivityForResult(i,51); pendingExport=json
     }
     private var pendingExport:String?=null
@@ -172,7 +177,7 @@ class MainActivity : Activity() {
             if(requestCode==51) { contentResolver.openOutputStream(data.data!!)?.use { it.write((pendingExport ?: return).toByteArray(Charsets.UTF_8)) }; toast(tr("Backup exported.","Резервная копия экспортирована.")); pendingExport=null }
             if(requestCode==52) {
                 val raw=contentResolver.openInputStream(data.data!!)?.bufferedReader()?.use { it.readText() } ?: throw Exception("empty")
-                val obj=JSONObject(raw); require(obj.getString("format")=="PawRoutineBackup" && obj.getInt("version")==1)
+                val obj=JSONObject(raw); require(obj.getString("format")==BackupFormat.FORMAT && obj.getInt("version")==BackupFormat.VERSION)
                 val newPets=obj.getJSONArray("pets"); val newCare=obj.getJSONArray("care"); val newVisits=obj.getJSONArray("visits")
                 prefs.edit().putString("pets",newPets.toString()).putString("care",newCare.toString()).putString("visits",newVisits.toString()).apply(); scheduleAll(); render(); toast(tr("Backup restored.","Резервная копия восстановлена."))
             }
