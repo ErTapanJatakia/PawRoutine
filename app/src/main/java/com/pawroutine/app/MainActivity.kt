@@ -50,10 +50,17 @@ class MainActivity : Activity() {
     }
     private fun scheduleAll() {
         val am=getSystemService(ALARM_SERVICE) as AlarmManager
+        cares().forEach { c ->
+            val old=PendingIntent.getBroadcast(this,c.id.toInt(),Intent(this,CareReminderReceiver::class.java),PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            if(old!=null) am.cancel(old)
+        }
         cares().filter { !it.done }.forEach { c ->
             val whenAt=parseDate(c.due) ?: return@forEach
             if(whenAt<=System.currentTimeMillis()) return@forEach
-            val pi=PendingIntent.getBroadcast(this,c.id.toInt(),Intent(this,CareReminderReceiver::class.java).putExtra("task",c.kind).putExtra("detail",c.detail).putExtra("pet",pets().firstOrNull { p->p.id==c.petId }?.name ?: "Pet"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val pi=PendingIntent.getBroadcast(this,c.id.toInt(),Intent(this,CareReminderReceiver::class.java)
+                .putExtra("id",c.id).putExtra("task",c.kind).putExtra("detail",c.detail)
+                .putExtra("pet",pets().firstOrNull { p->p.id==c.petId }?.name ?: "Pet")
+                .putExtra("repeat",c.repeat).putExtra("due",c.due),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,whenAt,pi)
         }
     }
@@ -185,8 +192,29 @@ class CareReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context:Context,intent:Intent) {
         val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if(Build.VERSION.SDK_INT>=26) manager.createNotificationChannel(NotificationChannel("care_reminders","Care reminders",NotificationManager.IMPORTANCE_DEFAULT))
-        val title=intent.getStringExtra("task") ?: "Care reminder"; val pet=intent.getStringExtra("pet") ?: "Pet"; val detail=intent.getStringExtra("detail") ?: ""
+        val title=intent.getStringExtra("task") ?: "Care reminder"
+        val pet=intent.getStringExtra("pet") ?: "Pet"
+        val detail=intent.getStringExtra("detail") ?: ""
         val notification=if(Build.VERSION.SDK_INT>=26) Notification.Builder(context,"care_reminders") else Notification.Builder(context)
         manager.notify((System.currentTimeMillis()%Int.MAX_VALUE).toInt(),notification.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("$title • $pet").setContentText(detail.ifBlank { "Time for your pet's routine" }).setAutoCancel(true).build())
+
+        val repeat=intent.getStringExtra("repeat") ?: "Once"
+        if(repeat=="Daily" || repeat=="Weekly") {
+            val id=intent.getLongExtra("id",-1L)
+            val prefs=context.getSharedPreferences("pawroutine_data",Context.MODE_PRIVATE)
+            val all=org.json.JSONArray(prefs.getString("care","[]"))
+            var stillActive=false
+            for(i in 0 until all.length()) {
+                val item=all.getJSONObject(i)
+                if(item.optLong("id")==id && !item.optBoolean("done")) { stillActive=true; break }
+            }
+            if(stillActive) {
+                val next=System.currentTimeMillis()+(if(repeat=="Daily") 24L else 7L*24L)*60L*60L*1000L
+                val pi=PendingIntent.getBroadcast(context,id.toInt(),Intent(context,CareReminderReceiver::class.java)
+                    .putExtra("id",id).putExtra("task",title).putExtra("detail",detail).putExtra("pet",pet)
+                    .putExtra("repeat",repeat),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,pi)
+            }
+        }
     }
 }
