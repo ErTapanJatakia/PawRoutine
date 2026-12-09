@@ -17,12 +17,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platforms;android-35
-            build-tools;35.0.0
-          accept-android-sdk-licenses: true
+      - name: Install Android SDK packages
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -33,6 +35,7 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/pawroutine-release.jks"
+            test -s "$RUNNER_TEMP/pawroutine-release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/pawroutine-release.jks" >> "$GITHUB_ENV"
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
@@ -45,7 +48,9 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle --no-daemon testDebugUnitTest assembleDebug
-          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then gradle --no-daemon assembleRelease; fi
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            gradle --no-daemon assembleRelease
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: PawRoutine-debug-apk
