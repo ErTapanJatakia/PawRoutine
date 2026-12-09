@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         if(ps.isEmpty()) body.addView(card(tr("Start by adding a pet. PawRoutine works offline and keeps your records on this device.","Начните с добавления питомца. PawRoutine работает офлайн и хранит данные на устройстве.")))
         ps.forEach { p ->
             body.addView(card("🐾  ${p.name}  •  ${p.species}${if(p.breed.isBlank()) "" else " / ${p.breed}"}\n${if(p.birth.isBlank()) "" else tr("Born / adopted: ","Рождение / adoption: ")+p.birth}\n${p.notes}"))
-            rowActions(tr("Edit pet","Изменить питомца"),tr("Delete","Удалить")) { editPet(p) } { deletePet(p) }
+            rowActions(tr("Edit pet","Изменить питомца"),tr("Delete","Удалить"),{ editPet(p) },{ deletePet(p) })
         }
         body.addView(button(tr("＋ Add a pet","＋ Добавить питомца"),teal) { editPet(null) })
         body.addView(section(tr("Care routines","Режим ухода")))
@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         if(vs.isEmpty()) body.addView(card(tr("Keep appointments, clinics, treatment and follow-up notes together.","Храните даты приёмов, клиники, лечение и рекомендации в одном месте.")))
         vs.sortedByDescending { it.date }.forEach { v ->
             body.addView(card("🩺  ${petNames[v.petId] ?: "—"}  •  ${v.date}\n${v.clinic}\n${v.reason}\n${v.notes}"))
-            rowActions(tr("Edit record","Изменить запись"),tr("Delete","Удалить")) { editVisit(v) } { confirm(tr("Delete this veterinary record?","Удалить ветеринарную запись?")) { saveVisits(visits().filterNot { it.id==v.id }); render() } }
+            rowActions(tr("Edit record","Изменить запись"),tr("Delete","Удалить"),{ editVisit(v) },{ confirm(tr("Delete this veterinary record?","Удалить ветеринарную запись?")) { saveVisits(visits().filterNot { it.id==v.id }); render() } })
         }
         body.addView(button(tr("＋ Add veterinary record","＋ Добавить запись ветеринара"),teal) { editVisit(null) })
         body.addView(section(tr("Backup & privacy","Резервная копия и конфиденциальность")))
