@@ -32,27 +32,39 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Decode release keystore
+      - name: Decode and validate mandatory release keystore
         id: signing
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/pawroutine-release.jks"
-            test -s "$RUNNER_TEMP/pawroutine-release.jks"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/pawroutine-release.jks" >> "$GITHUB_ENV"
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Build and test
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" || { echo "ANDROID_KEYSTORE_BASE64 is required"; exit 1; }
+          test -n "$KEYSTORE_PASSWORD" || { echo "ANDROID_KEYSTORE_PASSWORD is required"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "ANDROID_KEY_ALIAS is required"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "ANDROID_KEY_PASSWORD is required"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/pawroutine-release.jks"
+          test -s "$RUNNER_TEMP/pawroutine-release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/pawroutine-release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/pawroutine-release.jks" >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - name: Build and test signed V1 release
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle --no-daemon testDebugUnitTest assembleDebug
-          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then gradle --no-daemon assembleRelease; fi
+          set -euo pipefail
+          gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease
+          APK="$(find app/build/outputs/apk/release -type f -name '*.apk' | head -n 1)"
+          test -n "$APK" && test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/pawroutine-cert.txt"
+          grep -qi "BA:F3:8A:05:A6:5F:91:10:E8:3D:DB:57:D6:B8:58:56:6C:63:93:0E:D9:08:32:FE:DF:EF:92:2C:34:57:D1:9F" "$RUNNER_TEMP/pawroutine-cert.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: PawRoutine-debug-apk

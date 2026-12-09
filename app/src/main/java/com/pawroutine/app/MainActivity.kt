@@ -42,10 +42,10 @@ class MainActivity : Activity() {
     private fun encodeCare(v:List<Care>) = JSONArray().apply { v.forEach { put(JSONObject().put("id",it.id).put("petId",it.petId).put("kind",it.kind).put("detail",it.detail).put("due",it.due).put("repeat",it.repeat).put("done",it.done)) } }
     private fun encodeVisits(v:List<Visit>) = JSONArray().apply { v.forEach { put(JSONObject().put("id",it.id).put("petId",it.petId).put("clinic",it.clinic).put("date",it.date).put("reason",it.reason).put("notes",it.notes)) } }
     private fun savePets(v:List<Pet>) { prefs.edit().putString("pets",encodePets(v).toString()).apply() }
-    private fun saveCare(v:List<Care>) { prefs.edit().putString("care",encodeCare(v).toString()).apply(); scheduleAll() }
+    private fun saveCare(v:List<Care>) { CareAlarmScheduler.cancelAll(this,cares()); prefs.edit().putString("care",encodeCare(v).toString()).apply(); CareAlarmScheduler.scheduleAll(this) }
     private fun saveVisits(v:List<Visit>) { prefs.edit().putString("visits",encodeVisits(v).toString()).apply() }
 
-    override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState); ru=prefs.getBoolean("ru",false); createChannel(); askNotificationPermission(); render() }
+    override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState); ru=prefs.getBoolean("ru",false); createChannel(); askNotificationPermission(); CareAlarmScheduler.scheduleAll(this); render() }
     private fun createChannel() {
         if(Build.VERSION.SDK_INT>=26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("care_reminders","Care reminders",NotificationManager.IMPORTANCE_DEFAULT).apply { description="Feeding, walking, grooming and medication reminders" })
     }
@@ -53,15 +53,7 @@ class MainActivity : Activity() {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),41)
     }
-    private fun scheduleAll() {
-        val am=getSystemService(ALARM_SERVICE) as AlarmManager
-        cares().filter { !it.done }.forEach { c ->
-            val whenAt=parseDate(c.due) ?: return@forEach
-            if(whenAt<=System.currentTimeMillis()) return@forEach
-            val pi=PendingIntent.getBroadcast(this,c.id.toInt(),Intent(this,CareReminderReceiver::class.java).putExtra("task",c.kind).putExtra("detail",c.detail).putExtra("pet",pets().firstOrNull { p->p.id==c.petId }?.name ?: "Pet"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,whenAt,pi)
-        }
-    }
+    private fun scheduleAll() = CareAlarmScheduler.scheduleAll(this)
     private fun parseDate(v:String):Long? {
         val formats=listOf("yyyy-MM-dd HH:mm","yyyy-MM-dd")
         formats.forEach { f -> try { return SimpleDateFormat(f,Locale.US).apply { isLenient=false }.parse(v)?.time } catch (_:Exception) {} }
@@ -177,9 +169,29 @@ class MainActivity : Activity() {
             if(requestCode==51) { contentResolver.openOutputStream(data.data!!)?.use { it.write((pendingExport ?: return).toByteArray(Charsets.UTF_8)) }; toast(tr("Backup exported.","Резервная копия экспортирована.")); pendingExport=null }
             if(requestCode==52) {
                 val raw=contentResolver.openInputStream(data.data!!)?.bufferedReader()?.use { it.readText() } ?: throw Exception("empty")
-                val obj=JSONObject(raw); require(obj.getString("format")==BackupFormat.FORMAT && obj.getInt("version")==BackupFormat.VERSION)
+                require(raw.length<=5_000_000) { "backup too large" }
+                val obj=JSONObject(raw)
+                require(obj.getString("format")==BackupFormat.FORMAT && obj.getInt("version")==BackupFormat.VERSION)
                 val newPets=obj.getJSONArray("pets"); val newCare=obj.getJSONArray("care"); val newVisits=obj.getJSONArray("visits")
-                prefs.edit().putString("pets",newPets.toString()).putString("care",newCare.toString()).putString("visits",newVisits.toString()).apply(); scheduleAll(); render(); toast(tr("Backup restored.","Резервная копия восстановлена."))
+                val petIds=mutableSetOf<Long>(); val careIds=mutableSetOf<Long>(); val visitIds=mutableSetOf<Long>()
+                for(i in 0 until newPets.length()) {
+                    val p=newPets.getJSONObject(i); val id=p.getLong("id")
+                    require(id>0 && petIds.add(id) && p.getString("name").isNotBlank() && p.getString("species").isNotBlank())
+                }
+                for(i in 0 until newCare.length()) {
+                    val c=newCare.getJSONObject(i); val id=c.getLong("id"); val petId=c.getLong("petId")
+                    require(id>0 && careIds.add(id) && petId in petIds)
+                    require(c.getString("kind").isNotBlank() && parseDate(c.getString("due"))!=null)
+                    require(c.optString("repeat","Once") in listOf("Once","Daily","Weekly"))
+                    require(c.has("done") && c.get("done") is Boolean)
+                }
+                for(i in 0 until newVisits.length()) {
+                    val v=newVisits.getJSONObject(i); val id=v.getLong("id")
+                    require(id>0 && visitIds.add(id) && v.getLong("petId") in petIds && v.getString("date").isNotBlank())
+                }
+                val editor=prefs.edit().putString("pets",newPets.toString()).putString("care",newCare.toString()).putString("visits",newVisits.toString())
+                require(editor.commit()) { "could not persist backup" }
+                CareAlarmScheduler.scheduleAll(this); render(); toast(tr("Backup restored.","Резервная копия восстановлена."))
             }
         } catch(e:Exception) { toast(tr("Could not read this backup file.","Не удалось прочитать файл резервной копии.")) }
     }
@@ -192,6 +204,31 @@ class CareReminderReceiver : BroadcastReceiver() {
         if(Build.VERSION.SDK_INT>=26) manager.createNotificationChannel(NotificationChannel("care_reminders","Care reminders",NotificationManager.IMPORTANCE_DEFAULT))
         val title=intent.getStringExtra("task") ?: "Care reminder"; val pet=intent.getStringExtra("pet") ?: "Pet"; val detail=intent.getStringExtra("detail") ?: ""
         val notification=if(Build.VERSION.SDK_INT>=26) Notification.Builder(context,"care_reminders") else Notification.Builder(context)
-        manager.notify((System.currentTimeMillis()%Int.MAX_VALUE).toInt(),notification.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("$title • $pet").setContentText(detail.ifBlank { "Time for your pet's routine" }).setAutoCancel(true).build())
+        val careId=intent.getLongExtra("careId",-1L)
+        manager.notify(if(careId>0) careId.hashCode() else (System.currentTimeMillis()%Int.MAX_VALUE).toInt(),notification.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("$title • $pet").setContentText(detail.ifBlank { "Time for your pet's routine" }).setAutoCancel(true).build())
+        if(careId>0) {
+            val prefs=context.getSharedPreferences("pawroutine_data",Context.MODE_PRIVATE)
+            val rows=JSONArray(prefs.getString("care","[]"))
+            for(i in 0 until rows.length()) {
+                val row=rows.getJSONObject(i)
+                if(row.optLong("id")==careId && !row.optBoolean("done")) {
+                    val repeat=row.optString("repeat","Once")
+                    val next=CareSchedule.nextDueMillis(row.optString("due"),repeat,System.currentTimeMillis())
+                    if(next!=null) {
+                        row.put("due",CareSchedule.formatDue(next))
+                        prefs.edit().putString("care",rows.toString()).apply()
+                        CareAlarmScheduler.scheduleOne(context,row)
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
+
+class CareBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context:Context,intent:Intent) {
+        if(intent.action==Intent.ACTION_BOOT_COMPLETED || intent.action==Intent.ACTION_MY_PACKAGE_REPLACED)
+            CareAlarmScheduler.scheduleAll(context)
     }
 }
