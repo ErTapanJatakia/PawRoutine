@@ -19,13 +19,10 @@ jobs:
           java-version: '17'
       - name: Install Android platform and build tools
         env:
-          ANDROID_HOME: ${{ runner.tool_cache }}/android-sdk
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
-          SDKMANAGER="$(find "$ANDROID_HOME" -path '*/bin/sdkmanager' -type f | head -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            ANDROID_HOME="$ANDROID_SDK_ROOT"
-            SDKMANAGER="$(find "$ANDROID_HOME" -path '*/bin/sdkmanager' -type f | head -n 1)"
-          fi
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | head -n 1)"
           test -n "$SDKMANAGER"
           yes | "$SDKMANAGER" "platforms;android-35"
           yes | "$SDKMANAGER" "build-tools;35.0.0"
